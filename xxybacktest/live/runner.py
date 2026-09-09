@@ -123,7 +123,7 @@ def run_live(account_id: str, data_path: str = "./data") -> dict:
     # ------------------------------------------------------------------
     # 4. 连接 QMT（按账户记录里的 qmt_mode 选择后端）
     # ------------------------------------------------------------------
-    qmt_mode = account.get("qmt_mode", "miniqmt")
+    qmt_mode = account.get("qmt_mode") or "miniqmt"  # 未配置/空值一律默认走 miniqmt 直连
     qmt_path = account.get("qmt_path", "")
     live_account_id = account.get("live_account_id", "")
     bridge_path = account.get("bridge_path", "") or None
