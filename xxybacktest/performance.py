@@ -6,13 +6,13 @@ G1: 将回测主循环记录的原始净值比数据转为 pandas Series，
 G2: 基于 empyrical 库计算各类绩效指标（alpha, beta, sharpe 等），
     以及自算指标（SQN, roto, win_ratio, R2, information_ratio）。
 G3: 在 Notebook 中展示回测曲线和绩效指标表。
+    默认用 plotly 交互图（可框选缩放 / 悬停读数 / 时间轴滑块），
+    未装 plotly 或显式指定时回退 matplotlib 静态图。
 """
 
 import numpy as np
 import pandas as pd
 import empyrical as ep
-import matplotlib.pyplot as plt
-import matplotlib.ticker as mticker
 
 from .data import Data
 
@@ -168,24 +168,17 @@ class Performance:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def plot(context):
-        """在 Notebook 中展示回测曲线和绩效指标表。"""
-        # 配置中文字体（Windows: SimHei / Microsoft YaHei）
-        plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial Unicode MS"]
-        plt.rcParams["axes.unicode_minus"] = False  # 负号正常显示
-
+    def _series(context):
+        """整理绘图用的四条序列：策略净值、基准净值、仓位、回撤。"""
         returns = context.performance.returns
         bench_returns = context.performance.bench_returns
-        indicators = context.performance.indicators
 
-        # --- 累计净值曲线 ---
         cum_strategy = (1 + returns).cumprod()
 
-        has_bench = bench_returns is not None and len(bench_returns) > 0
-        if has_bench:
+        cum_bench = None
+        if bench_returns is not None and len(bench_returns) > 0:
             cum_bench = (1 + bench_returns).cumprod()
 
-        # --- 持仓占比序列 ---
         raw_ratio = pd.DataFrame(
             context.performance.position_ratio,
             columns=["trade_date", "ratio"],
@@ -193,6 +186,281 @@ class Performance:
         raw_ratio["trade_date"] = pd.to_datetime(raw_ratio["trade_date"])
         raw_ratio = raw_ratio.set_index("trade_date")
         pos_ratio = raw_ratio["ratio"]
+
+        cum_max = cum_strategy.cummax()
+        drawdown = (cum_strategy - cum_max) / cum_max
+
+        return cum_strategy, cum_bench, pos_ratio, drawdown
+
+    @staticmethod
+    def plot(context, engine="plotly", write_html=None, show=True, renderer=None):
+        """展示回测曲线与绩效指标表。
+
+        参数
+        ----
+        engine : "plotly" | "matplotlib"
+            默认 plotly —— 可框选缩放、悬停读数精确到日（YYYY-MM-DD）、
+            带 1月/3月/6月/今年/全部 快捷区间按钮和底部时间滑块，
+            并自动标注最大回撤的起止日期。
+            plotly 未安装时自动回退 matplotlib 静态图。
+        write_html : str | None
+            额外把交互图另存为独立 HTML（默认不生成，图直接内嵌在
+            Notebook 输出单元格里）。
+        show : bool
+            是否立即显示。False 时只返回 figure，方便自己再调布局。
+        renderer : str | None
+            一般不用给。图会走 mime bundle 内嵌在输出框里。
+            如果输出框空白（多见于很老的经典 Notebook 6），
+            试 renderer="notebook"；JupyterLab / VSCode 用默认即可。
+
+        返回
+        ----
+        plotly.graph_objects.Figure（engine="plotly" 时）；否则 None。
+        """
+        if engine == "plotly":
+            try:
+                fig = Performance._build_plotly(context)
+            except ImportError:
+                print("[提示] 未安装 plotly，已回退 matplotlib。pip install plotly")
+                fig = None
+            if fig is not None:
+                if write_html:
+                    fig.write_html(write_html, include_plotlyjs="cdn")
+                    print(f"[已保存] {write_html}")
+                if show:
+                    Performance._display(fig, renderer=renderer)
+                Performance._show_table(context)
+                return fig
+
+        Performance._plot_mpl(context)
+        Performance._show_table(context)
+        return None
+
+    @staticmethod
+    def _display(fig, renderer=None):
+        """把 figure 内嵌渲染到 Notebook 输出单元格。
+
+        走 plotly 的 mime bundle（application/vnd.plotly.v1+json），
+        这是 JupyterLab / VSCode / Notebook 7 都原生支持的方式，
+        图直接出现在当前 cell 的输出框里，不弹窗、不落地文件。
+        """
+        try:
+            from IPython import get_ipython
+            from IPython.display import display
+        except ImportError:
+            print(
+                "[提示] 未安装 IPython，图不会自动显示。"
+                "可自行 fig.show() 或 Performance.plot(ctx, write_html='x.html')。"
+            )
+            return
+
+        if get_ipython() is None:
+            # 纯脚本环境：不主动弹浏览器，把 figure 交给调用方
+            print(
+                "[提示] 当前不在 Notebook 内核中，图未自动显示。"
+                "可自行 fig.show() 或 Performance.plot(ctx, write_html='x.html')。"
+            )
+            return
+
+        if renderer:
+            fig.show(renderer=renderer)
+        else:
+            display(fig)
+
+    @staticmethod
+    def _build_plotly(context):
+        """构建三联动子图的 plotly 交互图。"""
+        from plotly.subplots import make_subplots
+        import plotly.graph_objects as go
+
+        cum_strategy, cum_bench, pos_ratio, drawdown = Performance._series(context)
+
+        fig = make_subplots(
+            rows=3,
+            cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.07,
+            row_heights=[0.56, 0.18, 0.26],
+        )
+
+        # 上图：累计净值
+        fig.add_trace(
+            go.Scatter(
+                x=cum_strategy.index,
+                y=cum_strategy.values,
+                name="策略",
+                mode="lines",
+                line=dict(color="#d62728", width=1.8),
+                hovertemplate="%{y:.4f}<extra>策略</extra>",
+            ),
+            row=1,
+            col=1,
+        )
+
+        if cum_bench is not None:
+            fig.add_trace(
+                go.Scatter(
+                    x=cum_bench.index,
+                    y=cum_bench.values,
+                    name="基准",
+                    mode="lines",
+                    line=dict(color="#1f77b4", width=1.2),
+                    opacity=0.85,
+                    hovertemplate="%{y:.4f}<extra>基准</extra>",
+                ),
+                row=1,
+                col=1,
+            )
+
+        # 中图：持仓占比
+        fig.add_trace(
+            go.Scatter(
+                x=pos_ratio.index,
+                y=pos_ratio.values,
+                name="持仓占比",
+                mode="lines",
+                line=dict(color="#2ca02c", width=1),
+                fill="tozeroy",
+                fillcolor="rgba(44,160,44,0.25)",
+                hovertemplate="%{y:.1%}<extra>持仓</extra>",
+            ),
+            row=2,
+            col=1,
+        )
+
+        # 下图：回撤
+        fig.add_trace(
+            go.Scatter(
+                x=drawdown.index,
+                y=drawdown.values,
+                name="回撤",
+                mode="lines",
+                line=dict(color="#d62728", width=1),
+                fill="tozeroy",
+                fillcolor="rgba(214,39,40,0.25)",
+                hovertemplate="%{y:.2%}<extra>回撤</extra>",
+            ),
+            row=3,
+            col=1,
+        )
+
+        # 标出最大回撤那个点，并把"从哪天高点跌到哪天低点"一并写上，
+        # 省得回撤归因时还要自己去翻日期
+        mdd = float(drawdown.min())
+        if mdd < 0:
+            trough = drawdown.idxmin()
+            before = cum_strategy.loc[:trough]
+            peak_val = before.max()
+            # 同一净值高点可能多次出现，取离谷底最近的那次作为回撤起点
+            peak = before[before == peak_val].index[-1]
+            fig.add_trace(
+                go.Scatter(
+                    x=[trough],
+                    y=[mdd],
+                    mode="markers",
+                    marker=dict(color="#a32d2d", size=9, symbol="x"),
+                    showlegend=False,
+                    hoverinfo="skip",
+                ),
+                row=3,
+                col=1,
+            )
+            # 标注用 layout annotation 而不是 trace 的 text：
+            # 否则底部 rangeslider 缩略图里会重复渲染一遍这段文字
+            fig.add_annotation(
+                x=trough,
+                y=mdd,
+                xref="x3",
+                yref="y3",
+                text=(
+                    f"最大回撤 {mdd:.2%}<br>"
+                    f"{peak:%Y-%m-%d} → {trough:%Y-%m-%d}"
+                ),
+                showarrow=False,
+                xanchor="right",
+                yanchor="bottom",
+                xshift=-6,
+                yshift=4,
+                font=dict(size=11, color="#a32d2d"),
+                bgcolor="rgba(255,255,255,0.75)",
+            )
+
+        fig.update_layout(
+            height=780,
+            hovermode="x unified",
+            template="plotly_white",
+            dragmode="zoom",
+            margin=dict(l=64, r=28, t=64, b=48),
+            legend=dict(
+                orientation="h",
+                yanchor="bottom",
+                y=1.015,
+                xanchor="right",
+                x=1,
+            ),
+            font=dict(
+                family="Microsoft YaHei, SimHei, Arial, sans-serif",
+                size=12,
+            ),
+        )
+
+        fig.update_yaxes(title_text="净值", row=1, col=1)
+        fig.update_yaxes(
+            title_text="仓位", tickformat=".0%", range=[0, 1.05], row=2, col=1
+        )
+        fig.update_yaxes(title_text="回撤", tickformat=".0%", row=3, col=1)
+
+        # 日期轴：刻度用纯数字（默认会显示 "Apr 2022" 这种英文月份），
+        # 悬停必须精确到日——否则回撤分析根本对不上是哪一天。
+        # 区间缩放到月内时，刻度自动改用 年-月-日。
+        for row in (1, 2, 3):
+            fig.update_xaxes(
+                row=row,
+                col=1,
+                hoverformat="%Y-%m-%d",
+                tickformat="%Y-%m",
+                tickformatstops=[
+                    dict(dtickrange=[None, 86400000], value="%Y-%m-%d"),
+                    dict(dtickrange=[86400000, 2592000000], value="%Y-%m-%d"),
+                    dict(dtickrange=[2592000000, None], value="%Y-%m"),
+                ],
+            )
+
+        # 顶部快捷区间按钮（放在第一个子图左上角，避开 y 轴标题）
+        fig.update_xaxes(
+            rangeselector=dict(
+                buttons=[
+                    dict(count=1, label="1月", step="month", stepmode="backward"),
+                    dict(count=3, label="3月", step="month", stepmode="backward"),
+                    dict(count=6, label="6月", step="month", stepmode="backward"),
+                    dict(count=1, label="今年", step="year", stepmode="todate"),
+                    dict(step="all", label="全部"),
+                ],
+            ),
+            row=1,
+            col=1,
+        )
+
+        # 底部时间滑块
+        fig.update_xaxes(
+            rangeslider=dict(visible=True, thickness=0.055),
+            row=3,
+            col=1,
+        )
+
+        return fig
+
+    @staticmethod
+    def _plot_mpl(context):
+        """matplotlib 静态版（回退路径，也是老版本行为）。"""
+        import matplotlib.pyplot as plt
+        import matplotlib.ticker as mticker
+
+        # 配置中文字体（Windows: SimHei / Microsoft YaHei）
+        plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "Arial Unicode MS"]
+        plt.rcParams["axes.unicode_minus"] = False  # 负号正常显示
+
+        cum_strategy, cum_bench, pos_ratio, drawdown = Performance._series(context)
 
         fig, axes = plt.subplots(3, 1, figsize=(12, 10),
                                  gridspec_kw={"height_ratios": [3, 1, 1]},
@@ -202,7 +470,7 @@ class Performance:
         ax1 = axes[0]
         ax1.plot(cum_strategy.index, cum_strategy.values,
                  label="策略", color="#d62728", linewidth=1.5)
-        if has_bench:
+        if cum_bench is not None:
             ax1.plot(cum_bench.index, cum_bench.values,
                      label="基准", color="#1f77b4", linewidth=1.2, alpha=0.8)
         ax1.set_ylabel("累计净值")
@@ -224,8 +492,6 @@ class Performance:
 
         # 下图：回撤曲线
         ax3 = axes[2]
-        cum_max = cum_strategy.cummax()
-        drawdown = (cum_strategy - cum_max) / cum_max
         ax3.fill_between(drawdown.index, drawdown.values, 0,
                          color="#d62728", alpha=0.3)
         ax3.plot(drawdown.index, drawdown.values,
@@ -238,7 +504,11 @@ class Performance:
         plt.tight_layout()
         plt.show()
 
-        # --- 绩效指标表 ---
+    @staticmethod
+    def _show_table(context):
+        """展示绩效指标表。"""
+        indicators = context.performance.indicators
+
         # 指标名称中英文映射 + 格式化
         rows = [
             ("总收益率",      "roto",              "{:.2%}"),

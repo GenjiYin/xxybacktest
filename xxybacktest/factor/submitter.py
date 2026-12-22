@@ -15,6 +15,7 @@ meta.json 字段:
     status(registered/ok/error), created_at, updated_at, last_error
 ================================================================================
 """
+from ..config import resolve_data_path
 import os
 import json
 import uuid
@@ -47,7 +48,7 @@ def _validate_sql(sql, data_path):
         db.close()
 
 
-def submit_factor(name, sql, category, data_path="./data",
+def submit_factor(name, sql, category, data_path=None,
                   periods=(1, 5, 10, 20), n_groups=10, ic_method="rank",
                   base_period=None, exclude_suspended=True, exclude_st=True,
                   exclude_limit=True, winsorize=True, standardize=True,
@@ -65,6 +66,7 @@ def submit_factor(name, sql, category, data_path="./data",
     返回:
         factor_id
     """
+    data_path = resolve_data_path(data_path)
     if validate:
         _validate_sql(sql, data_path)
 
@@ -103,8 +105,9 @@ def submit_factor(name, sql, category, data_path="./data",
     return factor_id
 
 
-def list_factors(data_path="./data", status=None):
+def list_factors(data_path=None, status=None):
     """列出所有因子的 meta(可按 status 过滤)。返回 list[dict]。"""
+    data_path = resolve_data_path(data_path)
     base = os.path.join(data_path, store.FACTOR_ROOT, "factors")
     if not os.path.exists(base):
         return []
@@ -121,16 +124,18 @@ def list_factors(data_path="./data", status=None):
     return out
 
 
-def get_factor(factor_id, data_path="./data"):
+def get_factor(factor_id, data_path=None):
     """读单个因子定义。不存在返回 None。"""
+    data_path = resolve_data_path(data_path)
     return store.load_meta(factor_id, data_path)
 
 
-def update_factor(factor_id, data_path="./data", **fields):
+def update_factor(factor_id, data_path=None, **fields):
     """
     更新因子定义的部分字段(如改 name/category/sql/params)。
     改了 sql/计算参数后需重跑才生效。返回更新后的 meta, 不存在返回 None。
     """
+    data_path = resolve_data_path(data_path)
     meta = store.load_meta(factor_id, data_path)
     if meta is None:
         return None
@@ -148,6 +153,7 @@ def update_factor(factor_id, data_path="./data", **fields):
     return meta
 
 
-def delete_factor(factor_id, data_path="./data"):
+def delete_factor(factor_id, data_path=None):
     """删除因子(整个目录)。返回是否成功。"""
+    data_path = resolve_data_path(data_path)
     return store.delete_factor_result(factor_id, data_path)

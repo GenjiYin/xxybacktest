@@ -42,11 +42,11 @@ def _renorm(w):
 
 
 class BarraLens:
-    def __init__(self, performance, db=None, data_path='./data'):
+    def __init__(self, performance, db=None, data_path=None):
         """
         performance: xxybacktest run_backtest 返回的 ctx.performance
         db:   可选, 传入一个已开的 xxydb 连接直接复用(此时不负责关闭)
-        data_path: 不传 db 时, 用它自开一个独立连接(默认 ./data)
+        data_path: 不传 db 时, 用它自开一个独立连接；不传用 init() 的全局路径(默认 ./data)
                    注意: 不复用 Data._db, 因回测结束后框架会关闭它
         """
         if db is not None:
@@ -54,7 +54,8 @@ class BarraLens:
             self._own_db = False        # 外部传入, 不由本类关闭
         else:
             from xxydb import xxydb
-            self.db = xxydb(path=data_path)
+            from .config import resolve_data_path
+            self.db = xxydb(path=resolve_data_path(data_path))
             self._own_db = True         # 自开, close() 时关闭
 
         # 逐日持仓快照 → (date, instrument, ratio, w)

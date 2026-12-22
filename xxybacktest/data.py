@@ -52,6 +52,7 @@ class Data:
     _daily_cache = None  # O1: {date_str: {code: DailyInfo}} 全区间日线缓存
     _dividend_reg_cache = None  # O2: {date_str: {code: DividendInfo}} 全区间分红缓存（按 register_date）
     _asset_type = "stock"  # F-B4: 资产类型，"stock" 或 "fund"
+    _data_path = None  # 最近一次 init_db 用的数据根,归因模块据此定位风险表
     _instrument_names = {}  # {code: name} 股票名称备用查找表（当日缓存无数据时回落用）
 
     # ------------------------------------------------------------------
@@ -63,6 +64,7 @@ class Data:
         """初始化 xxydb 连接，回测启动时调用一次。"""
         Data._db = xxydb(path=path)
         Data._asset_type = asset_type
+        Data._data_path = path
 
     # ------------------------------------------------------------------
     # O1: 全区间批量预加载

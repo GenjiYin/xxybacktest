@@ -22,15 +22,17 @@ from . import store
 from .engine import analyze_from_sql
 from .result import FactorResult
 from .submitter import list_factors, get_factor, update_factor
+from ..config import resolve_data_path
 
 
-def run_single(factor_id, data_path="./data"):
+def run_single(factor_id, data_path=None):
     """
     跑一个因子的完整流程: 取定义 → SQL 下推计算 → 落盘 → 回填 meta 状态。
 
     返回 dict: {factor_id, status: 'success'/'error', reason?}
     与即时接口 analyze_factor 共享同一 engine(analyze_from_sql), 口径必然一致。
     """
+    data_path = resolve_data_path(data_path)
     meta = get_factor(factor_id, data_path)
     if meta is None:
         return {"factor_id": factor_id, "status": "error", "reason": "因子不存在"}
@@ -73,17 +75,18 @@ def run_single(factor_id, data_path="./data"):
         db.close()
 
 
-def run_all(data_path="./data", max_workers=None):
+def run_all(data_path=None, max_workers=None):
     """
     对所有已登记因子并行重跑。前端"每日更新"的入口(定时任务调它)。
 
     参数:
-        data_path:   数据根路径
+        data_path:   数据根路径；不传用 init() 的全局路径
         max_workers: 并行进程数, 默认 min(因子数, CPU核心数)
 
     返回:
         list[dict]: 每个因子的执行结果
     """
+    data_path = resolve_data_path(data_path)
     factors = list_factors(data_path)
     if not factors:
         print("[提示] 没有已登记的因子")

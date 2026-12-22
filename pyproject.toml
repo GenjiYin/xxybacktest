@@ -26,8 +26,12 @@ dependencies = [
 xxy-sim = "xxybacktest.simulation.main:main"
 
 [project.optional-dependencies]
+plot = [
+    "plotly>=5.0",
+]
 dev = [
     "pytest>=7.0",
+    "plotly>=5.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -36,6 +40,8 @@ exclude = ["tests*", "data*", "strategy*", "reports*", "logs*"]
 
 [tool.setuptools.package-data]
 "xxybacktest.web" = ["templates/*.html"]
+"xxybacktest.attribution" = ["README.md"]
+"xxybacktest.attribution.report" = ["_assets/*.js"]
 
 [tool.pytest.ini_options]
 filterwarnings = [

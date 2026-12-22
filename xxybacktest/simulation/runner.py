@@ -6,10 +6,14 @@
     - run_single(account_id, end_date): 对单个账户执行回测并存库
 """
 
+import json
 import os
 import re
+import subprocess
+import sys
+import tempfile
 import types
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Callable, Optional
 
@@ -266,6 +270,58 @@ def run_single(account_id: str, end_date: Optional[str] = None, data_path: str =
     }
 
 
+def _run_single_subprocess(account_id: str, end_date: str, data_path: str) -> dict:
+    """在独立子进程中执行 run_single，并把结果通过临时 JSON 文件回传。"""
+    fd, result_file = tempfile.mkstemp(prefix="xxy_sim_", suffix=".json")
+    os.close(fd)
+    try:
+        cmd = [
+            sys.executable, "-c",
+            "import sys; from xxybacktest.simulation.runner import _cli_main; sys.exit(_cli_main())",
+            account_id, end_date, data_path, result_file,
+        ]
+        proc = subprocess.run(cmd)
+        if os.path.exists(result_file) and os.path.getsize(result_file) > 0:
+            with open(result_file, "r", encoding="utf-8") as f:
+                return json.load(f)
+        return {
+            'account_id': account_id,
+            'status': 'error',
+            'reason': f'子进程无结果输出，退出码 {proc.returncode}',
+        }
+    except Exception as e:
+        return {'account_id': account_id, 'status': 'error', 'reason': str(e)}
+    finally:
+        try:
+            os.remove(result_file)
+        except OSError:
+            pass
+
+
+def _cli_main(argv=None) -> int:
+    """子进程入口：python -c "from ...runner import _cli_main; ..." account end_date data_path result_file"""
+    if argv is None:
+        argv = sys.argv[1:]
+    if len(argv) < 3:
+        print("用法: _cli_main <account_id> <end_date> <data_path> [result_file]")
+        return 2
+    account_id, end_date, data_path = argv[0], argv[1], argv[2]
+    result_file = argv[3] if len(argv) > 3 else None
+    try:
+        result = run_single(account_id, end_date, data_path)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        result = {'account_id': account_id, 'status': 'error', 'reason': str(e)}
+    if result_file:
+        try:
+            with open(result_file, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, default=lambda o: float(o))
+        except Exception:
+            pass
+    return 0 if result.get('status') in ('success', 'skipped') else 1
+
+
 def run_all(end_date: Optional[str] = None, data_path: str = "./data") -> list:
     """
     对所有运行中账户执行回测并存库（并行执行）
@@ -298,16 +354,24 @@ def run_all(end_date: Optional[str] = None, data_path: str = "./data") -> list:
     # max_workers 默认用 CPU 核心数，也可以写死为 4
     max_workers = min(len(accounts), os.cpu_count() or 4)
 
+    # 每个账户起一个独立子进程（而不是 ProcessPoolExecutor）：
+    # 1) xxy-sim 长驻进程里 multiprocessing spawn 的 worker 会异常夭折
+    #    （同一进程第二次重跑必现 BrokenProcessPool / 子进程退出），
+    #    独立 subprocess 每次都是干净进程，不受父进程残留状态影响；
+    # 2) 子进程结束即彻底释放其 ~10GB 级内存，不会在 web 服务进程里累积；
+    # 3) 单个账户崩溃不影响其他账户，错误原因可通过结果文件回传。
     results = []
-    with ProcessPoolExecutor(max_workers=max_workers) as pool:
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
         future_to_id = {
-            pool.submit(run_single, acc['account_id'], end_date, data_path): acc['account_id']
+            pool.submit(_run_single_subprocess, acc['account_id'], end_date, data_path): acc['account_id']
             for acc in accounts
         }
         for future in as_completed(future_to_id):
             account_id = future_to_id[future]
             try:
                 result = future.result()
+                if result.get('status') == 'error':
+                    print(f"[错误] {account_id} 执行异常: {result.get('reason')}")
             except Exception as e:
                 print(f"[错误] {account_id} 执行异常: {e}")
                 result = {'account_id': account_id, 'status': 'error', 'reason': str(e)}

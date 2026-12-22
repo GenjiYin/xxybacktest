@@ -18,6 +18,7 @@ store —— 因子分析结果的存储层(每因子独立目录, 覆盖写, �
 读取函数供 web 层调用, 签名稳定。
 ================================================================================
 """
+from ..config import resolve_data_path
 import os
 import json
 import pandas as pd
@@ -28,21 +29,23 @@ FACTOR_ROOT = "factor_analysis"  # data_path 下的因子分析根目录
 # ==============================================================================
 # 路径
 # ==============================================================================
-def factor_dir(factor_id, data_path="./data"):
+def factor_dir(factor_id, data_path=None):
     """某因子的独立目录(不存在则创建)。"""
+    data_path = resolve_data_path(data_path)
     d = os.path.join(data_path, FACTOR_ROOT, "factors", factor_id)
     os.makedirs(d, exist_ok=True)
     return d
 
 
-def _factors_base(data_path="./data"):
+def _factors_base(data_path=None):
+    data_path = resolve_data_path(data_path)
     return os.path.join(data_path, FACTOR_ROOT, "factors")
 
 
 # ==============================================================================
 # 保存(run_single 落盘时调用)
 # ==============================================================================
-def save_factor_result(factor_id, result_dict, meta=None, data_path="./data"):
+def save_factor_result(factor_id, result_dict, meta=None, data_path=None):
     """
     把 FactorResult.to_dict() 的结果写入该因子独立目录。覆盖写。
 
@@ -53,6 +56,7 @@ def save_factor_result(factor_id, result_dict, meta=None, data_path="./data"):
                      None 则不动已有 meta.json
         data_path:   数据根路径
     """
+    data_path = resolve_data_path(data_path)
     d = factor_dir(factor_id, data_path)
 
     # 1. metrics(小, JSON)
@@ -108,45 +112,53 @@ def _clean_nan(obj):
     return obj
 
 
-def load_meta(factor_id, data_path="./data"):
+def load_meta(factor_id, data_path=None):
     """读因子定义。不存在返回 None。"""
+    data_path = resolve_data_path(data_path)
     path = os.path.join(_factors_base(data_path), factor_id, "meta.json")
     return _read_json(path, None)
 
 
-def load_metrics(factor_id, data_path="./data"):
+def load_metrics(factor_id, data_path=None):
     """读全区间绩效指标。不存在返回 {}。"""
+    data_path = resolve_data_path(data_path)
     path = os.path.join(_factors_base(data_path), factor_id, "metrics.json")
     return _read_json(path, {})
 
 
-def load_ic_series(factor_id, data_path="./data"):
+def load_ic_series(factor_id, data_path=None):
+    data_path = resolve_data_path(data_path)
     return _read_parquet(os.path.join(_factors_base(data_path), factor_id,
                                       "ic_series.parquet"))
 
 
-def load_yearly(factor_id, data_path="./data"):
+def load_yearly(factor_id, data_path=None):
+    data_path = resolve_data_path(data_path)
     return _read_parquet(os.path.join(_factors_base(data_path), factor_id,
                                       "yearly.parquet"))
 
 
-def load_groups(factor_id, data_path="./data"):
+def load_groups(factor_id, data_path=None):
+    data_path = resolve_data_path(data_path)
     return _read_parquet(os.path.join(_factors_base(data_path), factor_id,
                                       "groups.parquet"))
 
 
-def load_group_summary(factor_id, data_path="./data"):
+def load_group_summary(factor_id, data_path=None):
+    data_path = resolve_data_path(data_path)
     return _read_parquet(os.path.join(_factors_base(data_path), factor_id,
                                       "group_summary.parquet"))
 
 
-def load_ls_series(factor_id, data_path="./data"):
+def load_ls_series(factor_id, data_path=None):
+    data_path = resolve_data_path(data_path)
     return _read_parquet(os.path.join(_factors_base(data_path), factor_id,
                                       "ls_series.parquet"))
 
 
-def load_detail(factor_id, data_path="./data"):
+def load_detail(factor_id, data_path=None):
     """详情页一次性打包: meta + metrics + 各序列(records 形式, JSON 友好)。"""
+    data_path = resolve_data_path(data_path)
     base = os.path.join(_factors_base(data_path), factor_id)
     if not os.path.exists(base):
         return None
@@ -171,11 +183,12 @@ def load_detail(factor_id, data_path="./data"):
     }
 
 
-def list_factor_metrics(data_path="./data"):
+def list_factor_metrics(data_path=None):
     """
     扫所有因子目录, 拼成列表页大表。每行 = 一个因子的 meta + metrics 合并。
     返回 list[dict], 供列表页直接渲染 / 排序 / 筛选。
     """
+    data_path = resolve_data_path(data_path)
     base = _factors_base(data_path)
     if not os.path.exists(base):
         return []
@@ -198,8 +211,9 @@ def list_factor_metrics(data_path="./data"):
     return _clean_nan(rows)
 
 
-def delete_factor_result(factor_id, data_path="./data"):
+def delete_factor_result(factor_id, data_path=None):
     """删除某因子的整个结果目录。返回是否删除成功。"""
+    data_path = resolve_data_path(data_path)
     import shutil
     d = os.path.join(_factors_base(data_path), factor_id)
     if os.path.exists(d):

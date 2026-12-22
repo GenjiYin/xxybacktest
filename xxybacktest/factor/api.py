@@ -18,6 +18,7 @@ engine 的薄门面。用户传一条因子 SQL, 一行拿到可画图的 Factor
 """
 from .engine import analyze_from_sql
 from .result import FactorResult
+from ..config import resolve_data_path
 
 # 因子 SQL 必须返回的列
 REQUIRED_COLS = {"date", "instrument", "value"}
@@ -38,7 +39,7 @@ def _validate_sql_result(db, sql):
             f"实际返回: {sorted(cols)}")
 
 
-def analyze_factor(sql, data_path="./data", name=None,
+def analyze_factor(sql, data_path=None, name=None,
                    periods=(1, 5, 10, 20), n_groups=10, ic_method="rank",
                    base_period=None, exclude_suspended=True, exclude_st=True,
                    exclude_limit=True, winsorize=True, standardize=True,
@@ -65,6 +66,7 @@ def analyze_factor(sql, data_path="./data", name=None,
     返回:
         FactorResult
     """
+    data_path = resolve_data_path(data_path)
     own_db = False
     if db is None:
         from xxydb import xxydb

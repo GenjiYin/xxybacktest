@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 日频策略历史回测，内置交易规则、分红除权、绩效分析 | 策略提交为模拟账户，每日自动重跑生成信号，Web 面板查看净值 / 持仓 | 对接 QMT 真实账户，定时自动下单（miniQMT 直连 / 大QMT 桥接双后端） | 一条因子 SQL 自动算 IC / ICIR / 分组收益 / 多空曲线，支持 notebook 即时分析或入库每日监控 |
 
-> 除了这四类核心能力，期货 / 期权 / 可转债等品种支持也在规划中。
+> 除了这四类核心能力，还有**绩效归因**：`attribute(ctx)` 一行做完 Barra（波动 / 因子收益）+ Brinson（配置 / 选择 / 交互），notebook 里直接内嵌可交互报告。期货 / 期权 / 可转债等品种支持也在规划中。
 
 ## 30 秒上手
 
@@ -84,6 +84,8 @@ result = run_backtest(
 - [部署与数据](docs/guide/部署与数据.md) — 数据目录结构、各表字段、生产部署
 - [桥接实盘指南](docs/guide/桥接实盘指南.md) — miniQMT / 大QMT 双后端从零配置
 - [因子分析指南](docs/guide/因子分析指南.md) — 一条 SQL 算 IC / ICIR / 分组收益 / 多空曲线
+- [策略库指南](docs/guide/策略库指南.md) — `save_strategy(ctx)` 把回测落进 xxydb（代码快照 / 指标 / 净值），`list_strategies` / `load_nav` / `get_code` 查历史
+- [绩效归因](xxybacktest/attribution/README.md) — `attribute(ctx)` 一行出结论，含「需要哪些数据表」与缺表时的降级行为
 
 ## ⚠️ 风险提示
 
@@ -106,5 +108,6 @@ xxybacktest 是一套面向 A 股的量化研究框架，核心理念是「写�
 - **模拟盘系统**（`xxybacktest/simulation/` + `xxybacktest/web/`）：把策略提交为模拟账户，按调度每日自动重跑产出信号，Web 面板查看净值、持仓、订单。
 - **实盘双后端**（`xxybacktest/live/`）：miniQMT 直连 + 大QMT 桥接，对接真实账户定时自动下单。
 - **因子分析**（`xxybacktest/factor/`）：你只写一条「返回 `date` / `instrument` / `value`」的因子 SQL，系统自动做截面预处理（去极值 + 标准化）、算 rank IC / ICIR、分组收益与多空曲线，支持 notebook 即时分析或入库每日监控。
+- **绩效归因**（`xxybacktest/attribution/`）：`attribute(ctx)` 一行给出 Barra（波动 / 因子收益）与 Brinson（配置 / 选择 / 交互），并把可交互报告内嵌进 notebook 输出。数据目录沿用回测的 `data_path`，无需额外传参；缺商业风险模型表时自动降级为只跑 Brinson，不会因为「别人没这份数据」而报错退出。
 
 数据口径要点：因子收益采用「次日开盘 + 后复权」口径，因子对齐日为 T 日收盘后，最早 T+1 开盘成交，零未来函数；可交易过滤内置停牌 / ST / 涨跌停。详情见[因子分析指南](docs/guide/因子分析指南.md)与各模块源码。

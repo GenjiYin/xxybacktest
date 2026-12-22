@@ -4,6 +4,8 @@ H3: 回测主循环（Phase 1 简化版）
 run_backtest — 接收用户回调函数，驱动整个回测流程。
 """
 
+import inspect
+
 import pandas as pd
 
 from .context import create_context
@@ -22,13 +24,31 @@ from .trading import (
 )
 
 
+def _capture_strategy_source(initialize, handle_data):
+    """拼接回调源码（initialize + handle_data），供 strategy.save_strategy 存代码快照。
+
+    回调定义在 .py 文件里时 inspect 能取到；定义在 notebook 单元里时取不到，返回空串
+    （此时 save_strategy 需显式传 code= 或 code_path=）。
+    """
+    parts = []
+    for label, fn in (("initialize", initialize), ("handle_data", handle_data)):
+        if fn is None:
+            continue
+        try:
+            src = inspect.getsource(fn)
+        except (OSError, TypeError):
+            continue
+        parts.append(f"# ---- {label} ----\n{src.rstrip()}")
+    return "\n\n".join(parts)
+
+
 def run_backtest(
     initialize,
     handle_data,
     start_date,
     end_date,
     capital=1000000,
-    data_path="./data",
+    data_path=None,
     order_cost=None,
     slippage=None,
     benchmark=None,
@@ -45,7 +65,8 @@ def run_backtest(
         start_date:  str 'YYYY-MM-DD' — 回测起始日
         end_date:    str 'YYYY-MM-DD' — 回测结束日
         capital:     float — 初始资金（默认 100 万）
-        data_path:   str — xxydb 数据目录
+        data_path:   str — xxydb 数据目录；不传时用 xxybacktest.init() 设的全局路径，
+                     再不行读环境变量 XXY_DATA_PATH / XXY_DATA / XXYDB_PATH，最后 ./data
         order_cost:  OrderCost 实例（可选，默认用 context 内置值）
         slippage:    Slippage 实例（可选，默认用 context 内置值）
         benchmark:   str — 基准指数代码
@@ -58,6 +79,10 @@ def run_backtest(
     # ------------------------------------------------------------------
     # 0. 根据 asset_type 确定规则链
     # ------------------------------------------------------------------
+    from .config import resolve_data_path
+
+    data_path = resolve_data_path(data_path)
+
     if asset_type == "stock":
         rule_list = "rule_stop,rule_limit,rule_t1,rule_volume_num,rule_cost,rule_100,rule_volume_ratio,rule_delist"
     elif asset_type == "fund":
@@ -82,6 +107,8 @@ def run_backtest(
     context = create_context()
 
     context.data.data_path = data_path
+    # 策略源码快照（供 strategy.save_strategy 落库；notebook 里定义时为空串）
+    context._strategy_source = _capture_strategy_source(initialize, handle_data)
     context.portfolio.cash = capital
     context.portfolio.total_value = capital
     context.portfolio.previous_value = capital
